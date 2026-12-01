@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>New City Catechism</title>
+<meta name="theme-color" content="#7a2e1f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{
+  --bg:#faf7f2; --card:#fff; --ink:#1f1a17; --muted:#6b625b; --line:#e6dfd6;
+  --accent:#7a2e1f; --accent-ink:#fff; --soft:#f3ebe1; --good:#2f6b3a; --warn:#9a5b00;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#171412; --card:#221e1b; --ink:#f1ece6; --muted:#a99f96; --line:#3a332e;
+    --accent:#e0866f; --accent-ink:#1b1210; --soft:#2c2622; --good:#7fc28b; --warn:#e3a64a; }
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:8px;padding:10px 16px}
+header h1{font-size:17px;margin:0;flex:1;font-weight:650}
+nav.tabs{display:flex;gap:4px;padding:8px 16px 0;max-width:720px;margin:0 auto}
+nav.tabs button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--ink);
+  padding:9px 4px;border-radius:10px;font:inherit;font-size:15px}
+nav.tabs button[aria-selected=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+main{max-width:720px;margin:0 auto;padding:12px 16px 190px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.label{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+  display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.qnum{color:var(--accent);font-weight:700}
+.q{font-size:22px;font-weight:650;line-height:1.3}
+.a{font-size:18px}
+.ref{font-weight:650;color:var(--accent)}
+.verse{font-style:italic}
+.speaking{outline:3px solid var(--accent);outline-offset:2px}
+button{cursor:pointer}
+.btn{border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:10px;
+  padding:10px 14px;font:inherit;font-size:15px;min-height:44px}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.small{padding:6px 10px;min-height:36px;font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row.spread{justify-content:space-between}
+.grow{flex:1}
+.controls{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);
+  padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.controls .inner{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+select,input[type=range]{font:inherit}
+select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input[type=range]{flex:1;accent-color:var(--accent)}
+.muted{color:var(--muted);font-size:14px}
+.banner{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:15px}
+.list button{display:flex;width:100%;text-align:left;gap:10px;border:0;border-bottom:1px solid var(--line);
+  background:none;color:var(--ink);padding:12px 4px;font:inherit}
+.list button .n{color:var(--accent);font-weight:700;min-width:2.2em}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.badge.known{color:var(--good)}
+.hidden{display:none !important}
+.diff .miss{text-decoration:underline wavy var(--warn)}
+.diff .hit{color:var(--good)}
+</style>
+</head>
+<body>
+<header>
+  <h1>New City Catechism</h1>
+  <span id="progressPill" class="badge"></span>
+</header>
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="read" aria-selected="true">Read</button>
+  <button role="tab" data-tab="recap" aria-selected="false">Recap</button>
+  <button role="tab" data-tab="quiz" aria-selected="false">Quiz</button>
+</nav>
+
+<section id="loader" class="hidden" style="max-width:720px;margin:0 auto;padding:16px">
+  <div class="card">
+    <div class="q" style="margin-bottom:8px">Load the catechism</div>
+    <p>To start, choose the catechism text file you were given (<strong>catechism-text.json</strong>). It's saved on this device, so you only need to do this once.</p>
+    <label class="btn primary" style="display:inline-flex;align-items:center">Choose file
+      <input type="file" id="loadFile" accept=".json,.js,application/json,text/plain" style="display:none"></label>
+    <p id="loadMsg" class="muted"></p>
+  </div>
+</section>
+<main id="app">
+  <!-- READ -->
+  <section id="tab-read">
+    <div id="recapBanner" class="banner hidden row spread">
+      <span>Reviewing an earlier question.</span>
+      <button class="btn small primary" id="backToPlace">Back to my place</button>
+    </div>
+    <div class="card" id="cardQ">
+      <div class="label"><span class="qnum" id="qNum"></span><button class="btn small" data-say="q">▶ Question</button></div>
+      <div class="q" id="qText"></div>
+    </div>
+    <div class="card" id="cardA">
+      <div class="label"><span>Answer</span><button class="btn small" data-say="a">▶ Answer</button></div>
+      <div class="a" id="aText"></div>
+    </div>
+    <div class="card" id="cardV">
+      <div class="label"><span class="ref" id="refText"></span><button class="btn small" data-say="v">▶ Verse</button></div>
+      <div class="verse" id="vText"></div>
+      <p class="muted hidden" id="checkNote" style="margin:10px 0 0"></p>
+    </div>
+    <div class="row">
+      <button class="btn" id="prevBtn">◀ Previous</button>
+      <button class="btn grow" id="markKnown">Mark as known</button>
+      <button class="btn" id="nextBtn">Next ▶</button>
+    </div>
+  </section>
+
+  <!-- RECAP -->
+  <section id="tab-recap" class="hidden">
+    <p class="muted">Tap any question to review it. Your place stays saved, and “Back to my place” takes you straight back.</p>
+    <div class="card list" id="recapList"></div>
+    <p class="muted">Got an updated catechism file? <button class="btn small" onclick="loadNewText();window.scrollTo(0,0)">Load new text</button></p>
+  </section>
+
+  <!-- QUIZ -->
+  <section id="tab-quiz" class="hidden">
+    <div class="card">
+      <div class="row">
+        <label class="muted" for="quizPool">Ask from</label>
+        <select id="quizPool" class="grow">
+          <option value="upto">Questions up to my place</option>
+          <option value="all">All questions</option>
+          <option value="notyet">Ones I don't know yet</option>
+        </select>
+      </div>
+    </div>
+    <div class="card" id="quizCard">
+      <div class="label"><span class="qnum" id="quizNum"></span><span id="quizScore" class="badge"></span></div>
+      <div class="q" id="quizQ"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="quizSayQ">▶ Read question</button>
+        <button class="btn" id="quizListen">🎤 Answer out loud</button>
+        <button class="btn primary" id="quizReveal">Show answer</button>
+      </div>
+      <div id="quizHeard" class="muted hidden" style="margin-top:10px"></div>
+      <div id="quizAnswer" class="hidden" style="margin-top:14px">
+        <div class="a" id="quizA"></div>
+        <p class="ref" id="quizRef" style="margin:10px 0 2px"></p>
+        <div class="verse" id="quizV"></div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="quizNotYet">Not yet</button>
+          <button class="btn primary grow" id="quizGotIt">Got it</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="controls" id="controls">
+  <div class="inner">
+    <div class="row">
+      <button class="btn primary" id="playAll">▶ Read all</button>
+      <button class="btn" id="stopBtn">■ Stop</button>
+      <label class="muted" for="repeatSel">Repeat</label>
+      <select id="repeatSel" class="grow">
+        <option value="off">Off</option>
+        <option value="q">Question</option>
+        <option value="a">Answer</option>
+        <option value="v">Verse and reference</option>
+        <option value="all">All three</option>
+      </select>
+    </div>
+    <div class="row">
+      <label class="muted" for="rate">Speed</label>
+      <input type="range" id="rate" min="0.5" max="1.6" step="0.1" value="1">
+      <span id="rateVal" class="muted" style="min-width:3em">1.0×</span>
+      <select id="voiceSel" style="max-width:40%"></select>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---------- catechism text: loaded from a file once, kept on this device ----------
+  const TEXT_KEY = 'ncc-text-v1';
+  function parseText(raw){
+    const start = raw.indexOf('['), end = raw.lastIndexOf(']');
+    const arr = JSON.parse(raw.slice(start, end + 1));
+    if (!Array.isArray(arr) || !arr.length || !arr.every(x => x && x.n && x.q)) throw new Error('bad');
+    return arr;
+  }
+  let stored = null;
+  try { stored = parseText(localStorage.getItem(TEXT_KEY) || ''); } catch(e){}
+  document.getElementById('loadFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const msg = document.getElementById('loadMsg');
+    try {
+      const raw = await f.text(); parseText(raw);
+      localStorage.setItem(TEXT_KEY, raw);
+      location.reload();
+    } catch(err){ msg.textContent = 'That file didn’t look like the catechism text. Please pick catechism-text.json.'; }
+  };
+  const swReg = () => { if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{}); };
+  if (!stored){
+    ['app','controls'].forEach(id => document.getElementById(id).classList.add('hidden'));
+    document.querySelector('nav.tabs').classList.add('hidden');
+    document.getElementById('loader').classList.remove('hidden');
+    swReg();
+    return;
+  }
+  window.loadNewText = () => { document.getElementById('loader').classList.remove('hidden'); };
+  const DATA = stored.slice().sort((x,y)=>x.n-y.n);
+  const $ = id => document.getElementById(id);
+
+  // ---------- saved state (on this device only) ----------
+  const KEY = 'ncc-state-v1';
+  const defaults = { place: 0, known: {}, rate: 1, voice: '', repeat: 'off', pool: 'upto' };
+  let state = defaults;
+  try { state = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} };
+
+  let viewing = Math.min(state.place, DATA.length - 1); // index on screen
+  let reviewing = false;                               // true while in recap
+
+  // ---------- speech ----------
+  const synth = window.speechSynthesis;
+  let voices = [];
+  let playToken = 0;
+
+  function loadVoices(){
+    if (!synth) return;
+    voices = synth.getVoices().filter(v => /^en/i.test(v.lang));
+    const sel = $('voiceSel');
+    sel.innerHTML = '';
+    if (!voices.length){ sel.innerHTML = '<option value="">Default voice</option>'; return; }
+    voices.forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.name; o.textContent = v.name.replace(/^(Microsoft|Google)\s*/,'');
+      sel.appendChild(o);
+    });
+    const pick = voices.find(v=>v.name===state.voice) || voices.find(v=>/en-GB/i.test(v.lang)) || voices[0];
+    sel.value = pick.name;
+  }
+  if (synth){ loadVoices(); synth.onvoiceschanged = loadVoices; }
+
+  // "Romans 14:7–8" -> "Romans chapter 14, verses 7 to 8"
+  function spokenRef(ref){
+    return (ref||'').replace(/(\d+):(\d+)\s*[–-]\s*(\d+)/g, 'chapter $1, verses $2 to $3')
+                    .replace(/(\d+):(\d+)/g, 'chapter $1, verse $2')
+                    .replace(/[–-]/g,' to ');
+  }
+
+  function speak(text, el){
+    return new Promise(resolve => {
+      if (!synth){ resolve(); return; }
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = state.rate;
+      const v = voices.find(v=>v.name===state.voice);
+      if (v){ u.voice = v; u.lang = v.lang; } else { u.lang = 'en-GB'; }
+      if (el) el.classList.add('speaking');
+      const done = () => { if (el) el.classList.remove('speaking'); resolve(); };
+      u.onend = done; u.onerror = done;
+      synth.speak(u);
+    });
+  }
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+
+  function partsFor(item, which){
+    const P = {
+      q: [`Question ${item.n}. ${item.q}`, $('cardQ')],
+      a: [item.a, $('cardA')],
+      v: [`${spokenRef(item.ref)}. ${item.verse}`, $('cardV')]
+    };
+    return which === 'all' ? [P.q, P.a, P.v] : [P[which]];
+  }
+
+  async function play(which, loop){
+    stop();
+    const token = ++playToken;
+    const item = DATA[viewing];
+    do {
+      for (const [text, el] of partsFor(item, which)){
+        if (token !== playToken) return;
+        await speak(text, el);
+        await pause(500);
+      }
+      if (!loop) break;
+      await pause(1200);
+    } while (token === playToken);
+  }
+  function stop(){
+    playToken++;
+    if (synth) synth.cancel();
+    document.querySelectorAll('.speaking').forEach(e=>e.classList.remove('speaking'));
+  }
+
+  // Part buttons read once. The main button reads all three once, or loops
+  // whatever the Repeat menu is set to until Stop is pressed.
+  const playLabel = () => $('playAll').textContent = state.repeat === 'off' ? '▶ Read all' : '🔁 Play on repeat';
+  $('playAll').onclick = () => state.repeat === 'off' ? play('all', false) : play(state.repeat, true);
+  document.querySelectorAll('[data-say]').forEach(b => b.onclick = () => play(b.dataset.say, false));
+  $('stopBtn').onclick = stop;
+
+  $('repeatSel').value = state.repeat;
+  $('repeatSel').onchange = e => { state.repeat = e.target.value; save(); playLabel(); };
+  playLabel();
+  $('rate').value = state.rate;
+  const showRate = () => $('rateVal').textContent = Number(state.rate).toFixed(1) + '×';
+  showRate();
+  $('rate').oninput = e => { state.rate = Number(e.target.value); showRate(); save(); };
+  $('voiceSel').onchange = e => { state.voice = e.target.value; save(); };
+
+  // ---------- reader ----------
+  function render(){
+    const item = DATA[viewing];
+    if (!item) return;
+    $('qNum').textContent = `Question ${item.n}`;
+    $('qText').textContent = item.q;
+    $('aText').textContent = item.a;
+    $('refText').textContent = item.ref;
+    $('vText').textContent = item.verse;
+    $('checkNote').textContent = item.check ? 'Check against your book: ' + item.check : '';
+    $('checkNote').classList.toggle('hidden', !item.check);
+    $('prevBtn').disabled = viewing === 0;
+    $('nextBtn').disabled = viewing === DATA.length - 1;
+    const k = !!state.known[item.n];
+    $('markKnown').textContent = k ? '✓ Known' : 'Mark as known';
+    $('recapBanner').classList.toggle('hidden', !reviewing);
+    const knownCount = Object.values(state.known).filter(Boolean).length;
+    $('progressPill').textContent = `Place: Q${DATA[state.place].n} · ${knownCount} known`;
+  }
+  function go(i){
+    stop();
+    viewing = Math.max(0, Math.min(DATA.length-1, i));
+    if (!reviewing){ state.place = viewing; save(); }
+    render();
+  }
+  $('prevBtn').onclick = () => go(viewing-1);
+  $('nextBtn').onclick = () => go(viewing+1);
+  $('markKnown').onclick = () => {
+    const n = DATA[viewing].n; state.known[n] = !state.known[n]; save(); render();
+  };
+  $('backToPlace').onclick = () => { reviewing = false; go(state.place); };
+
+  // ---------- recap ----------
+  function renderRecap(){
+    const list = $('recapList');
+    list.innerHTML = '';
+    DATA.forEach((item, i) => {
+      const b = document.createElement('button');
+      const here = i === state.place ? ' (my place)' : '';
+      b.innerHTML = `<span class="n">${item.n}</span><span class="grow"></span>`;
+      b.querySelector('.grow').textContent = item.q + here;
+      const badge = document.createElement('span');
+      badge.className = 'badge' + (state.known[item.n] ? ' known' : '');
+      badge.textContent = state.known[item.n] ? 'known' : (i > state.place ? 'ahead' : '');
+      if (badge.textContent) b.appendChild(badge);
+      b.onclick = () => { reviewing = i !== state.place; showTab('read'); go(i); };
+      list.appendChild(b);
+    });
+  }
+
+  // ---------- quiz ----------
+  let quizItem = null, last = -1, score = {right:0, asked:0};
+  $('quizPool').value = state.pool;
+  $('quizPool').onchange = e => { state.pool = e.target.value; save(); nextQuiz(); };
+  function pool(){
+    let p = DATA.map((d,i)=>i).filter(i => !DATA[i].missing);
+    if (state.pool === 'upto') p = p.filter(i => i <= state.place);
+    if (state.pool === 'notyet') p = p.filter(i => !state.known[DATA[i].n]);
+    return p.length ? p : DATA.map((d,i)=>i).filter(i => !DATA[i].missing);
+  }
+  function nextQuiz(){
+    stop();
+    const p = pool();
+    let pick = p[Math.floor(Math.random()*p.length)];
+    if (p.length > 1) while (pick === last) pick = p[Math.floor(Math.random()*p.length)];
+    last = pick; quizItem = DATA[pick];
+    $('quizNum').textContent = `Question ${quizItem.n}`;
+    $('quizQ').textContent = quizItem.q;
+    $('quizA').textContent = quizItem.a;
+    $('quizRef').textContent = quizItem.ref;
+    $('quizV').textContent = quizItem.verse;
+    $('quizAnswer').classList.add('hidden');
+    $('quizHeard').classList.add('hidden');
+    $('quizScore').textContent = score.asked ? `${score.right} of ${score.asked}` : '';
+  }
+  $('quizSayQ').onclick = () => { stop(); speak(`Question ${quizItem.n}. ${quizItem.q}`, $('quizCard')); };
+  $('quizReveal').onclick = () => $('quizAnswer').classList.remove('hidden');
+  function mark(got){
+    score.asked++; if (got) score.right++;
+    state.known[quizItem.n] = got; save(); render(); nextQuiz();
+  }
+  $('quizGotIt').onclick = () => mark(true);
+  $('quizNotYet').onclick = () => mark(false);
+
+  // Listening (works only where the browser supports it; often needs internet)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) $('quizListen').classList.add('hidden');
+  const words = s => (s||'').toLowerCase().replace(/[^a-z0-9\s']/g,' ').split(/\s+/).filter(Boolean);
+  $('quizListen').onclick = () => {
+    stop();
+    const rec = new SR();
+    rec.lang = 'en-GB'; rec.interimResults = false; rec.maxAlternatives = 1;
+    const out = $('quizHeard');
+    out.classList.remove('hidden'); out.textContent = 'Listening…';
+    rec.onresult = e => {
+      const said = new Set(words(e.results[0][0].transcript));
+      const target = words(quizItem.a);
+      let hits = 0;
+      const html = quizItem.a.split(/(\s+)/).map(tok => {
+        const w = words(tok)[0];
+        if (!w) return tok;
+        const ok = said.has(w); if (ok) hits++;
+        const span = document.createElement('span');
+        span.className = ok ? 'hit' : 'miss'; span.textContent = tok;
+        return span.outerHTML;
+      }).join('');
+      const pct = target.length ? Math.round(100*hits/target.length) : 0;
+      out.innerHTML = `<strong>${pct}% of the words matched.</strong> Underlined words were missed.<div class="a diff" style="margin-top:6px">${html}</div>`;
+      $('quizAnswer').classList.remove('hidden');
+    };
+    rec.onerror = e => {
+      out.textContent = e.error === 'network'
+        ? 'Listening needs an internet connection on this phone. You can still reveal the answer and mark it yourself.'
+        : 'I couldn’t hear that (' + e.error + '). Try again, or reveal the answer.';
+    };
+    rec.start();
+  };
+
+  // ---------- tabs ----------
+  function showTab(name){
+    document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab===name));
+    ['read','recap','quiz'].forEach(t => $('tab-'+t).classList.toggle('hidden', t!==name));
+    $('controls').classList.toggle('hidden', name !== 'read');
+    if (name === 'recap') renderRecap();
+    if (name === 'quiz' && !quizItem) nextQuiz();
+    if (name !== 'read') stop();
+  }
+  document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+  render();
+  swReg();
+})();
+</script>
+</body>
+</html>
