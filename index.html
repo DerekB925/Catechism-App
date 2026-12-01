@@ -70,6 +70,7 @@ details summary{cursor:pointer;margin-top:8px}
 .opt{display:block;margin:10px 0;font-size:15px}
 .opt input{transform:scale(1.2);margin-right:6px}
 .btn.big{font-size:18px;min-height:52px}
+.part{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
 #bigStart{position:fixed;inset:0;z-index:50;border-radius:0;font-size:32px;font-weight:700}
 </style>
 </head>
@@ -144,6 +145,11 @@ details summary{cursor:pointer;margin-top:8px}
           <option value="all">All questions</option>
           <option value="notyet">Ones I don't know yet</option>
         </select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="muted" for="pRate">Speed</label>
+        <input type="range" id="pRate" min="0.5" max="1.6" step="0.1" value="1">
+        <span id="pRateVal" class="muted" style="min-width:3em">1.0×</span>
       </div>
       <details style="margin-top:8px">
         <summary class="muted">More options</summary>
@@ -280,11 +286,11 @@ details summary{cursor:pointer;margin-top:8px}
                     .replace(/[–-]/g,' to ');
   }
 
-  function speak(text, el){
+  function speak(text, el, rate){
     return new Promise(resolve => {
       if (!synth){ resolve(); return; }
       const u = new SpeechSynthesisUtterance(text);
-      u.rate = state.rate;
+      u.rate = rate || state.rate;
       const v = voices.find(v=>v.name===state.voice);
       if (v){ u.voice = v; u.lang = v.lang; } else { u.lang = 'en-GB'; }
       if (el) el.classList.add('speaking');
@@ -393,10 +399,16 @@ details summary{cursor:pointer;margin-top:8px}
   // ---------- practice ----------
   // Like learning with a partner: the app asks, you answer (answer, reference and verse),
   // it marks you, and optionally you ask it back and it answers.
-  const P = Object.assign({ order:'order', turns:false, readBack:true, auto:false, silence:4 }, state.practice || {});
+  const P = Object.assign({ order:'order', turns:false, readBack:true, auto:false, silence:4, rate:1 }, state.practice || {});
   const saveP = () => { state.practice = P; save(); };
   $('pOrder').value = P.order; $('pTurns').checked = P.turns; $('pReadBack').checked = P.readBack;
   $('pAuto').checked = P.auto; $('pSilence').value = String(P.silence);
+  // Practice has its own speaking speed, separate from the Read tab.
+  $('pRate').value = P.rate;
+  const showPRate = () => $('pRateVal').textContent = Number(P.rate).toFixed(1) + '×';
+  showPRate();
+  $('pRate').oninput = e => { P.rate = Number(e.target.value); showPRate(); saveP(); };
+  const say = (text, el) => speak(text, el, P.rate);
   const showPool = () => $('poolRow').classList.toggle('hidden', P.order !== 'random');
   showPool();
   $('pOrder').onchange = e => { P.order = e.target.value; saveP(); showPool(); pIndex = state.place; nextQuiz(true); };
@@ -587,52 +599,53 @@ details summary{cursor:pointer;margin-top:8px}
     const ops = align(tokens(quizItem.a, 'a').concat(tokens(quizItem.verse, 'v')), r.said);
     const count = (t, sec) => ops.filter(o => o.t === t && (!sec || o.sec === sec)).length;
     const ok = count('ok'), missed = count('miss');
+    const pc = (a, b) => b ? Math.round(100 * a / b) : 100;
+    // The reference counts as the book name plus each number in it.
+    const refUnits = 1 + (quizItem.ref.replace(/^\d\s*/,'').match(/\d+/g) || []).length;
+    const aOk = count('ok','a'), aMissed = count('miss','a'), vOk = count('ok','v'), vMissed = count('miss','v');
     return { ops, refOk: r.ok, heardRef: r.heardRef, ok, missed, total: ok + missed,
-      aMissed: count('miss','a'), vMissed: count('miss','v'), pct: ok + missed ? Math.round(100 * ok / (ok + missed)) : 0 };
+      aMissed, vMissed, aPct: pc(aOk, aOk + aMissed),
+      vrPct: pc(vOk + (r.ok ? refUnits : 0), vOk + vMissed + refUnits),
+      pct: pc(ok, ok + missed) };
   }
   function showMarking(heard, res){
     const out = $('quizHeard');
-    const words = n => n === 1 ? '1 word' : n + ' words';
-    let text, spoken;
-    if (res.missed === 0 && res.refOk){ text = 'Word-perfect! 🎉'; spoken = 'Word perfect. Well done!'; }
-    else if (res.pct >= 90){ text = 'Nearly word-perfect: ' + words(res.missed) + ' missed' + (res.refOk ? '.' : ', and check the reference.'); spoken = 'Nearly word perfect.'; }
-    else if (res.pct >= 60){ text = 'Good effort: ' + words(res.missed) + ' missed' + (res.refOk ? '.' : ', and check the reference.'); spoken = 'Good effort. You missed ' + words(res.missed) + '.'; }
-    else { text = 'Keep practising: you had ' + res.ok + ' of ' + res.total + ' words.'; spoken = 'Keep practising.'; }
-    if (!res.refOk && res.pct >= 60) spoken += ' The reference wasn’t quite right.';
+    const grade = pct => pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low';
+    const label = pct => pct === 100 ? 'Word-perfect 🎉' : pct + '%';
     out.innerHTML = '';
-    const head = document.createElement('div');
-    head.className = 'verdict ' + (res.pct >= 90 && res.refOk ? 'good' : res.pct >= 60 ? 'mid' : 'low');
-    head.textContent = text + ' (' + res.pct + '%)';
     const key = document.createElement('div');
-    key.className = 'muted'; key.style.margin = '6px 0';
+    key.className = 'muted'; key.style.margin = '0 0 6px';
     key.innerHTML = '<span class="miss">highlighted</span> = missed &nbsp; <span class="extra">crossed out</span> = not in the text';
-    const section = (label, sec, cls) => {
-      const wrap = document.createElement('div'); wrap.style.marginTop = '10px';
-      const h = document.createElement('div'); h.className = 'label'; h.textContent = label; wrap.appendChild(h);
+    const part = (title, pct) => {
+      const wrap = document.createElement('div'); wrap.className = 'part';
+      const h = document.createElement('div'); h.className = 'verdict ' + grade(pct);
+      h.textContent = title + ': ' + label(pct);
+      wrap.appendChild(h); return wrap;
+    };
+    const words = (sec, cls) => {
       const body = document.createElement('div'); body.className = cls + ' diff';
       res.ops.filter(o => o.sec === sec).forEach(o => {
         const sp = document.createElement('span'); sp.className = o.t; sp.textContent = o.w;
         body.appendChild(sp); body.appendChild(document.createTextNode(' '));
       });
-      wrap.appendChild(body); return wrap;
+      return body;
     };
-    const refLine = document.createElement('div'); refLine.style.marginTop = '10px';
-    refLine.innerHTML = '<div class="label">Reference</div>';
-    const rl = document.createElement('div');
-    rl.className = res.refOk ? 'ref' : 'ref';
+    const ans = part('Answer', res.aPct); ans.appendChild(words('a', 'a'));
+    const vr = part('Verse and reference', res.vrPct);
+    const rl = document.createElement('div'); rl.className = 'ref'; rl.style.margin = '6px 0';
     rl.textContent = (res.refOk ? '✓ ' : '✗ ') + quizItem.ref + (res.refOk ? '' : (res.heardRef ? '  (I heard “' + res.heardRef + '”)' : '  (I didn’t hear it)'));
     if (!res.refOk) rl.classList.add('miss');
-    refLine.appendChild(rl);
+    vr.append(rl, words('v', 'verse'));
     const det = document.createElement('details');
     det.innerHTML = '<summary class="muted">What I heard</summary>';
     const p = document.createElement('p'); p.textContent = heard || '(nothing)'; det.appendChild(p);
-    out.append(head, key, section('Answer', 'a', 'a'), refLine, section('Verse', 'v', 'verse'), det);
+    out.append(key, ans, vr, det);
     out.classList.remove('hidden');
     $('quizAnswer').classList.remove('hidden');
     $('plainAnswer').classList.add('hidden');   // the marked-up version above replaces the plain one
-    $('quizGotIt').classList.toggle('suggest', res.pct >= 90 && res.refOk);
-    $('quizNotYet').classList.toggle('suggest', !(res.pct >= 90 && res.refOk));
-    return spoken;
+    const good = res.aPct >= 90 && res.vrPct >= 90 && res.refOk;
+    $('quizGotIt').classList.toggle('suggest', good);
+    $('quizNotYet').classList.toggle('suggest', !good);
   }
 
   // ----- the practice conversation -----
@@ -650,7 +663,7 @@ details summary{cursor:pointer;margin-top:8px}
     $('quizHeard').classList.add('hidden'); $('quizAnswer').classList.add('hidden');
     const item = quizItem;
     status('<span class="verdict">🔊 Asking…</span>');
-    await speak(`Question ${item.n}. ${item.q}`, $('quizCard'));
+    await say(`Question ${item.n}. ${item.q}`, $('quizCard'));
     if (!alive()) return;
     if (!SR){ setButtons('idle'); status('Answer out loud, then tap <strong>Show answer</strong>.'); return; }
     const heard = await listen('Say the answer, then the reference and the verse.');
@@ -659,17 +672,23 @@ details summary{cursor:pointer;margin-top:8px}
     if (!heard){ setButtons('idle'); status('I didn’t hear anything. Tap <strong>Start</strong> to try again.'); return; }
     setButtons('busy');
     const res = markAll(heard); lastPct = res.pct;
-    const spoken = showMarking(heard, res);
+    showMarking(heard, res);
     status('');
-    await speak(spoken);
-    if (!alive()) return;
-    const perfect = res.missed === 0 && res.refOk;
-    if (P.readBack && !perfect){
-      await speak('Here it is. ' + fullAnswer(item));
+    const perfect = res.aPct === 100 && res.vrPct === 100;
+    if (perfect){ await say('Word perfect. Well done!'); if (!alive()) return; }
+    else {
+      // First the answer: score, then the correct wording.
+      await say(res.aPct === 100 ? 'Answer: word perfect.' : `Answer: ${res.aPct} percent.`);
       if (!alive()) return;
+      if (P.readBack && res.aPct < 100){ await say('The answer is: ' + item.a, $('quizCard')); if (!alive()) return; }
+      // Then the verse and reference together.
+      await say(res.vrPct === 100 ? 'Verse and reference: word perfect.'
+        : `Verse and reference: ${res.vrPct} percent.` + (res.refOk ? '' : ' The reference wasn’t right.'));
+      if (!alive()) return;
+      if (P.readBack && res.vrPct < 100){ await say(`It's ${spokenRef(item.ref)}. ${item.verse}`, $('quizCard')); if (!alive()) return; }
     }
     if (P.turns){
-      await speak(`Now you ask me question ${item.n}.`);
+      await say(`Now you ask me question ${item.n}.`);
       if (!alive()) return;
       const asked = await listen('Ask me the question.');
       if (!alive()) return;
@@ -677,9 +696,9 @@ details summary{cursor:pointer;margin-top:8px}
         const qops = align(tokens(item.q, 'q'), tokens(asked, 'x'));
         const qok = qops.filter(o => o.t === 'ok').length, qall = qok + qops.filter(o => o.t === 'miss').length;
         setButtons('busy');
-        if (qall && qok / qall < 0.7) await speak(`That wasn't quite question ${item.n}. It is: ${item.q}. And the answer is:`);
+        if (qall && qok / qall < 0.7) await say(`That wasn't quite question ${item.n}. It is: ${item.q}. And the answer is:`);
         if (!alive()) return;
-        await speak(fullAnswer(item), $('quizCard'));
+        await say(fullAnswer(item), $('quizCard'));
         if (!alive()) return;
       }
     }
@@ -687,7 +706,7 @@ details summary{cursor:pointer;margin-top:8px}
       status('Going on to the next question…');
       await pause(1500);
       if (!alive()) return;
-      mark(perfect || res.pct >= 90);
+      mark(res.aPct >= 90 && res.vrPct >= 90 && res.refOk);
       if (!alive()) return;
       runPractice();
       return;
