@@ -67,6 +67,10 @@ input[type=range]{flex:1;accent-color:var(--accent)}
 .verdict.good{color:var(--good)} .verdict.mid{color:var(--warn)} .verdict.low{color:var(--accent)}
 .btn.suggest{outline:3px solid var(--accent);outline-offset:2px}
 details summary{cursor:pointer;margin-top:8px}
+.opt{display:block;margin:10px 0;font-size:15px}
+.opt input{transform:scale(1.2);margin-right:6px}
+.btn.big{font-size:18px;min-height:52px}
+#bigStart{position:fixed;inset:0;z-index:50;border-radius:0;font-size:32px;font-weight:700}
 </style>
 </head>
 <body>
@@ -77,7 +81,7 @@ details summary{cursor:pointer;margin-top:8px}
 <nav class="tabs" role="tablist">
   <button role="tab" data-tab="read" aria-selected="true">Read</button>
   <button role="tab" data-tab="recap" aria-selected="false">Recap</button>
-  <button role="tab" data-tab="quiz" aria-selected="false">Quiz</button>
+  <button role="tab" data-tab="practice" aria-selected="false">Practice</button>
 </nav>
 
 <section id="loader" class="hidden" style="max-width:720px;margin:0 auto;padding:16px">
@@ -123,10 +127,17 @@ details summary{cursor:pointer;margin-top:8px}
     <p class="muted">Got an updated catechism file? <button class="btn small" onclick="loadNewText();window.scrollTo(0,0)">Load new text</button></p>
   </section>
 
-  <!-- QUIZ -->
-  <section id="tab-quiz" class="hidden">
+  <!-- PRACTICE -->
+  <section id="tab-practice" class="hidden">
     <div class="card">
       <div class="row">
+        <label class="muted" for="pOrder">Order</label>
+        <select id="pOrder" class="grow">
+          <option value="order">In order, from my place</option>
+          <option value="random">Random</option>
+        </select>
+      </div>
+      <div class="row" id="poolRow" style="margin-top:8px">
         <label class="muted" for="quizPool">Ask from</label>
         <select id="quizPool" class="grow">
           <option value="upto">Questions up to my place</option>
@@ -134,26 +145,43 @@ details summary{cursor:pointer;margin-top:8px}
           <option value="notyet">Ones I don't know yet</option>
         </select>
       </div>
+      <details style="margin-top:8px">
+        <summary class="muted">More options</summary>
+        <label class="opt"><input type="checkbox" id="pTurns"> Take turns: after I answer, I ask the question back and the app answers</label>
+        <label class="opt"><input type="checkbox" id="pReadBack"> Read the correct answer aloud when I miss something</label>
+        <label class="opt"><input type="checkbox" id="pAuto"> Hands-free: mark it for me and go on to the next question</label>
+        <label class="opt">Stop listening after
+          <select id="pSilence"><option value="3">3</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select>
+          seconds of silence</label>
+      </details>
     </div>
     <div class="card" id="quizCard">
       <div class="label"><span class="qnum" id="quizNum"></span><span id="quizScore" class="badge"></span></div>
       <div class="q" id="quizQ"></div>
       <div class="row" style="margin-top:12px">
-        <button class="btn" id="quizSayQ">▶ Read question</button>
-        <button class="btn" id="quizListen">🎤 Answer out loud</button>
-        <button class="btn primary" id="quizReveal">Show answer</button>
+        <button class="btn primary grow big" id="pStart">▶ Start</button>
+        <button class="btn hidden" id="pDone">✓ Done</button>
+        <button class="btn hidden" id="pStop">■ Stop</button>
       </div>
-      <div id="quizHeard" class="muted hidden" style="margin-top:10px"></div>
+      <div id="pStatus" class="muted" style="margin-top:10px"></div>
+      <div id="quizHeard" class="hidden" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn small" id="quizReveal">Show answer</button>
+        <button class="btn small" id="pSkip">Skip ▶</button>
+      </div>
       <div id="quizAnswer" class="hidden" style="margin-top:14px">
-        <div class="a" id="quizA"></div>
-        <p class="ref" id="quizRef" style="margin:10px 0 2px"></p>
-        <div class="verse" id="quizV"></div>
+        <div id="plainAnswer">
+          <div class="a" id="quizA"></div>
+          <p class="ref" id="quizRef" style="margin:10px 0 2px"></p>
+          <div class="verse" id="quizV"></div>
+        </div>
         <div class="row" style="margin-top:14px">
           <button class="btn" id="quizNotYet">Not yet</button>
           <button class="btn primary grow" id="quizGotIt">Got it</button>
         </div>
       </div>
     </div>
+    <p class="muted" id="micNote"></p>
   </section>
 </main>
 
@@ -168,6 +196,7 @@ details summary{cursor:pointer;margin-top:8px}
         <option value="q">Question</option>
         <option value="a">Answer</option>
         <option value="v">Verse and reference</option>
+        <option value="av">Answer, verse and reference</option>
         <option value="all">All three</option>
       </select>
     </div>
@@ -272,7 +301,7 @@ details summary{cursor:pointer;margin-top:8px}
       a: [item.a, $('cardA')],
       v: [`${spokenRef(item.ref)}. ${item.verse}`, $('cardV')]
     };
-    return which === 'all' ? [P.q, P.a, P.v] : [P[which]];
+    return which === 'all' ? [P.q, P.a, P.v] : which === 'av' ? [P.a, P.v] : [P[which]];
   }
 
   async function play(which, loop){
@@ -361,26 +390,49 @@ details summary{cursor:pointer;margin-top:8px}
     });
   }
 
-  // ---------- quiz ----------
-  let quizItem = null, last = -1, score = {right:0, asked:0};
+  // ---------- practice ----------
+  // Like learning with a partner: the app asks, you answer (answer, reference and verse),
+  // it marks you, and optionally you ask it back and it answers.
+  const P = Object.assign({ order:'order', turns:false, readBack:true, auto:false, silence:4 }, state.practice || {});
+  const saveP = () => { state.practice = P; save(); };
+  $('pOrder').value = P.order; $('pTurns').checked = P.turns; $('pReadBack').checked = P.readBack;
+  $('pAuto').checked = P.auto; $('pSilence').value = String(P.silence);
+  const showPool = () => $('poolRow').classList.toggle('hidden', P.order !== 'random');
+  showPool();
+  $('pOrder').onchange = e => { P.order = e.target.value; saveP(); showPool(); pIndex = state.place; nextQuiz(true); };
+  $('pTurns').onchange = e => { P.turns = e.target.checked; saveP(); };
+  $('pReadBack').onchange = e => { P.readBack = e.target.checked; saveP(); };
+  $('pAuto').onchange = e => { P.auto = e.target.checked; saveP(); };
+  $('pSilence').onchange = e => { P.silence = Number(e.target.value); saveP(); };
+
+  let quizItem = null, last = -1, pIndex = state.place, score = {right:0, asked:0}, flow = 0, lastPct = 0;
   $('quizPool').value = state.pool;
-  $('quizPool').onchange = e => { state.pool = e.target.value; save(); nextQuiz(); };
+  $('quizPool').onchange = e => { state.pool = e.target.value; save(); nextQuiz(true); };
   function pool(){
     let p = DATA.map((d,i)=>i).filter(i => !DATA[i].missing);
     if (state.pool === 'upto') p = p.filter(i => i <= state.place);
     if (state.pool === 'notyet') p = p.filter(i => !state.known[DATA[i].n]);
     return p.length ? p : DATA.map((d,i)=>i).filter(i => !DATA[i].missing);
   }
-  function nextQuiz(){
-    stop();
-    if (listening){ listening = false; listenId++; try { rec.stop(); } catch(e){} }
-    $('quizListen').textContent = '🎤 Answer out loud';
+  function setButtons(mode){   // idle | busy | listening
+    $('pStart').classList.toggle('hidden', mode !== 'idle');
+    $('pDone').classList.toggle('hidden', mode !== 'listening');
+    $('pStop').classList.toggle('hidden', mode === 'idle');
+  }
+  function status(html){ $('pStatus').innerHTML = html; }
+  function nextQuiz(stay){
+    endFlow();
     ['quizGotIt','quizNotYet'].forEach(id => $(id).classList.remove('suggest'));
-    $('quizA').classList.remove('hidden');
-    const p = pool();
-    let pick = p[Math.floor(Math.random()*p.length)];
-    if (p.length > 1) while (pick === last) pick = p[Math.floor(Math.random()*p.length)];
-    last = pick; quizItem = DATA[pick];
+    $('plainAnswer').classList.remove('hidden');
+    if (P.order === 'random'){
+      const p = pool();
+      let pick = p[Math.floor(Math.random()*p.length)];
+      if (p.length > 1) while (pick === last) pick = p[Math.floor(Math.random()*p.length)];
+      last = pick; quizItem = DATA[pick];
+    } else {
+      if (!stay && quizItem) pIndex = Math.min(DATA.length - 1, DATA.indexOf(quizItem) + 1);
+      quizItem = DATA[Math.max(0, Math.min(DATA.length - 1, pIndex))];
+    }
     $('quizNum').textContent = `Question ${quizItem.n}`;
     $('quizQ').textContent = quizItem.q;
     $('quizA').textContent = quizItem.a;
@@ -389,9 +441,11 @@ details summary{cursor:pointer;margin-top:8px}
     $('quizAnswer').classList.add('hidden');
     $('quizHeard').classList.add('hidden');
     $('quizScore').textContent = score.asked ? `${score.right} of ${score.asked}` : '';
+    status(SR ? 'Tap <strong>Start</strong>. I’ll ask the question, then listen for the answer, the reference and the verse.'
+              : 'Tap <strong>Start</strong> to hear the question, answer out loud, then tap <strong>Show answer</strong>.');
   }
-  $('quizSayQ').onclick = () => { stop(); speak(`Question ${quizItem.n}. ${quizItem.q}`, $('quizCard')); };
   $('quizReveal').onclick = () => $('quizAnswer').classList.remove('hidden');
+  $('pSkip').onclick = () => nextQuiz();
   function mark(got){
     score.asked++; if (got) score.right++;
     state.known[quizItem.n] = got; save(); render(); nextQuiz();
@@ -399,24 +453,78 @@ details summary{cursor:pointer;margin-top:8px}
   $('quizGotIt').onclick = () => mark(true);
   $('quizNotYet').onclick = () => mark(false);
 
-  // ---------- Listening and marking a spoken answer ----------
+  // ----- listening -----
   // Works only where the browser supports it; on most phones it needs internet.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) $('quizListen').classList.add('hidden');
+  if (!SR) $('micNote').textContent = 'This browser can’t listen, so answer out loud and use Show answer to check yourself.';
 
-  // Spelling and wording differences that shouldn't count as mistakes.
+  let rec = null, listening = false, listenId = 0, finishListen = null;
+  // Listen until Done is tapped or there's a few seconds of silence. Resolves with what was heard.
+  function listen(prompt){
+    return new Promise(resolve => {
+      if (!SR){ resolve(null); return; }
+      const myId = ++listenId;
+      let committed = '', session = '', heardAny = false, lastHeard = Date.now(), started = Date.now();
+      listening = true; setButtons('listening');
+      const show = () => status('<span class="verdict">🎤 Listening…</span> ' + prompt +
+        (committed || session ? '<p class="muted">' + escapeHtml((committed + ' ' + session).trim()) + '</p>' : ''));
+      show();
+      const finish = () => {
+        if (!listening || myId !== listenId) return;
+        listening = false; clearInterval(timer);
+        try { rec.stop(); } catch(e){}
+      };
+      finishListen = finish;
+      const timer = setInterval(() => {
+        const quiet = Date.now() - lastHeard;
+        if ((heardAny && quiet > P.silence * 1000) || (!heardAny && Date.now() - started > 15000)) finish();
+      }, 300);
+      const startRec = () => {
+        rec = new SR();
+        rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+        rec.onresult = e => {
+          const parts = [];   // some Android phones repeat earlier words in each result: keep the longest
+          for (let i = 0; i < e.results.length; i++){
+            const cur = e.results[i][0].transcript.trim(), prev = parts[parts.length-1];
+            if (prev && cur.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length-1] = cur;
+            else if (cur) parts.push(cur);
+          }
+          const next = parts.join(' ');
+          if (next !== session){ session = next; heardAny = true; lastHeard = Date.now(); show(); }
+        };
+        rec.onerror = e => {
+          if (e.error === 'no-speech' && listening) return;
+          if (e.error === 'network') status('Listening needs an internet connection on this phone. Use Show answer to check yourself.');
+          else if (e.error === 'not-allowed') status('The microphone is blocked. Allow it for this site in Edge’s settings.');
+          listening = false; clearInterval(timer);
+        };
+        rec.onend = () => {
+          if (myId !== listenId){ return; }
+          committed = (committed + ' ' + session).trim(); session = '';
+          if (listening){ try { startRec(); return; } catch(e){} }   // phone stopped by itself: carry on
+          clearInterval(timer);
+          resolve(committed);
+        };
+        rec.start();
+      };
+      try { startRec(); } catch(e){ listening = false; clearInterval(timer); resolve(null); }
+    });
+  }
+  $('pDone').onclick = () => finishListen && finishListen();
+  function escapeHtml(s){ const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+  // ----- marking -----
   const SAME = { saviour:'savior', honour:'honor', neighbour:'neighbor', neighbours:'neighbors',
     behaviour:'behavior', favour:'favor', practise:'practice', judgement:'judgment', ok:'okay',
     '1':'one','2':'two','3':'three','4':'four','5':'five','6':'six','7':'seven','8':'eight','9':'nine','10':'ten',
-    first:'first', '1st':'first','2nd':'second','3rd':'third','4th':'fourth','5th':'fifth',
-    '6th':'sixth','7th':'seventh','8th':'eighth','9th':'ninth','10th':'tenth' };
+    '1st':'first','2nd':'second','3rd':'third','4th':'fourth','5th':'fifth',
+    '6th':'sixth','7th':'seventh','8th':'eighth','9th':'ninth','10th':'tenth', psalms:'psalm' };
   const norm = w => { w = w.toLowerCase().replace(/[’‘]/g,"'").replace(/[^a-z0-9']/g,'').replace(/'s$/,'s').replace(/'/g,''); return SAME[w] || w; };
-  const tokens = s => (s||'').split(/[\s–—-]+/).map(t => ({ show:t, key:norm(t) })).filter(t => t.key);
+  const tokens = (s, sec) => (s||'').split(/[\s–—-]+/).map(t => ({ show:t, key:norm(t), sec })).filter(t => t.key);
   function close(a, b){
     if (a === b) return true;
     if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
-    // allow one letter different for longer words (speech recognition slips)
-    let i = 0, j = 0, edits = 0;
+    let i = 0, j = 0, edits = 0;   // allow one letter different for longer words
     while (i < a.length && j < b.length){
       if (a[i] === b[j]){ i++; j++; continue; }
       if (++edits > 1) return false;
@@ -424,117 +532,202 @@ details summary{cursor:pointer;margin-top:8px}
     }
     return edits + (a.length - i) + (b.length - j) <= 1;
   }
-  // Line up what was said against the answer, in order (longest common subsequence).
+  // Line up what was said against the text, in order (longest common subsequence).
   function align(target, said){
     const n = target.length, m = said.length;
     const L = Array.from({length:n+1}, () => new Uint16Array(m+1));
     for (let i = n-1; i >= 0; i--) for (let j = m-1; j >= 0; j--)
       L[i][j] = close(target[i].key, said[j].key) ? L[i+1][j+1] + 1 : Math.max(L[i+1][j], L[i][j+1]);
-    const ops = []; let i = 0, j = 0;
+    const ops = []; let i = 0, j = 0, sec = target.length ? target[0].sec : 'a';
     while (i < n || j < m){
-      if (i < n && j < m && close(target[i].key, said[j].key)){ ops.push({t:'ok', w:target[i].show}); i++; j++; }
-      else if (j < m && (i >= n || L[i][j+1] >= L[i+1][j])){ ops.push({t:'extra', w:said[j].show}); j++; }
-      else { ops.push({t:'miss', w:target[i].show}); i++; }
+      if (i < n && j < m && close(target[i].key, said[j].key)){ sec = target[i].sec; ops.push({t:'ok', w:target[i].show, sec}); i++; j++; }
+      else if (j < m && (i >= n || L[i][j+1] >= L[i+1][j])){ ops.push({t:'extra', w:said[j].show, sec}); j++; }
+      else { sec = target[i].sec; ops.push({t:'miss', w:target[i].show, sec}); i++; }
     }
     return ops;
   }
-  function verdict(ok, total, missed){
-    const pct = total ? Math.round(100 * ok / total) : 0;
-    const words = n => n === 1 ? '1 word' : n + ' words';
-    if (missed === 0) return [pct, 'Word-perfect! 🎉'];
-    if (pct >= 90) return [pct, 'Nearly word-perfect: ' + words(missed) + ' missed.'];
-    if (pct >= 60) return [pct, 'Good effort: ' + words(missed) + ' missed.'];
-    return [pct, 'Keep practising: you had ' + ok + ' of ' + total + ' words.'];
+  // Number words the phone might write out instead of digits.
+  const NUMW = { one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,
+    thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,
+    first:1, second:2 };
+  const FILLER = new Set(['chapter','chapters','verse','verses','to','through','and','colon','v','vs','dash','book','of','the']);
+  // Find the reference ("Romans 14:7–8") in what was said, mark it, and take it out of the words.
+  function findRef(ref, said){
+    const m = ref.match(/^((?:\d\s*)?[A-Za-z ]+?)\s*(\d.*)$/);
+    if (!m) return { ok:false, said };
+    const bookWords = tokens(m[1].replace(/^\d\s*/,'')).map(t => t.key);
+    const nums = (m[2].match(/\d+/g) || []).map(Number);
+    const bookLast = bookWords[bookWords.length - 1];
+    for (let j = 0; j < said.length; j++){
+      if (!close(said[j].key, bookLast) && !(bookLast === 'psalm' && said[j].key.startsWith('psalm'))) continue;
+      // read the numbers that follow
+      const got = []; let k = j + 1, compound = null;
+      while (k < said.length && k <= j + 14){
+        const key = said[k].key, raw = said[k].show.toLowerCase();
+        const digits = raw.match(/\d+/g);
+        if (digits){ got.push(...digits.map(Number)); k++; continue; }
+        if (key in NUMW){
+          const v = NUMW[key];
+          if (compound !== null && v < 10 && compound % 10 === 0){ got[got.length-1] = compound + v; compound = null; }
+          else { got.push(v); compound = v >= 20 ? v : null; }
+          k++; continue;
+        }
+        if (FILLER.has(key)){ compound = null; k++; continue; }
+        break;
+      }
+      let ni = 0; for (const g of got) if (ni < nums.length && g === nums[ni]) ni++;
+      const start = (j > 0 && (/^\d$/.test(said[j-1].key) || ['first','second','one','two'].includes(said[j-1].key))) ? j - 1 : j;
+      return { ok: ni === nums.length, said: said.slice(0, start).concat(said.slice(k)), heardRef: said.slice(start, k).map(t => t.show).join(' ') };
+    }
+    return { ok:false, said };
   }
-  function showMarking(heard){
+  function markAll(heard){
+    const all = tokens(heard, 'x');
+    const r = findRef(quizItem.ref, all);
+    const ops = align(tokens(quizItem.a, 'a').concat(tokens(quizItem.verse, 'v')), r.said);
+    const count = (t, sec) => ops.filter(o => o.t === t && (!sec || o.sec === sec)).length;
+    const ok = count('ok'), missed = count('miss');
+    return { ops, refOk: r.ok, heardRef: r.heardRef, ok, missed, total: ok + missed,
+      aMissed: count('miss','a'), vMissed: count('miss','v'), pct: ok + missed ? Math.round(100 * ok / (ok + missed)) : 0 };
+  }
+  function showMarking(heard, res){
     const out = $('quizHeard');
-    const ops = align(tokens(quizItem.a), tokens(heard));
-    const ok = ops.filter(o => o.t === 'ok').length, missed = ops.filter(o => o.t === 'miss').length;
-    const total = ok + missed;
-    const [pct, text] = verdict(ok, total, missed);
+    const words = n => n === 1 ? '1 word' : n + ' words';
+    let text, spoken;
+    if (res.missed === 0 && res.refOk){ text = 'Word-perfect! 🎉'; spoken = 'Word perfect. Well done!'; }
+    else if (res.pct >= 90){ text = 'Nearly word-perfect: ' + words(res.missed) + ' missed' + (res.refOk ? '.' : ', and check the reference.'); spoken = 'Nearly word perfect.'; }
+    else if (res.pct >= 60){ text = 'Good effort: ' + words(res.missed) + ' missed' + (res.refOk ? '.' : ', and check the reference.'); spoken = 'Good effort. You missed ' + words(res.missed) + '.'; }
+    else { text = 'Keep practising: you had ' + res.ok + ' of ' + res.total + ' words.'; spoken = 'Keep practising.'; }
+    if (!res.refOk && res.pct >= 60) spoken += ' The reference wasn’t quite right.';
     out.innerHTML = '';
     const head = document.createElement('div');
-    head.className = 'verdict ' + (pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low');
-    head.textContent = text + ' (' + pct + '%)';
+    head.className = 'verdict ' + (res.pct >= 90 && res.refOk ? 'good' : res.pct >= 60 ? 'mid' : 'low');
+    head.textContent = text + ' (' + res.pct + '%)';
     const key = document.createElement('div');
     key.className = 'muted'; key.style.margin = '6px 0';
-    key.innerHTML = '<span class="miss">highlighted</span> = missed &nbsp; <span class="extra">crossed out</span> = not in the answer';
-    const body = document.createElement('div');
-    body.className = 'a diff';
-    ops.forEach(o => {
-      const sp = document.createElement('span');
-      sp.className = o.t; sp.textContent = o.w;
-      body.appendChild(sp); body.appendChild(document.createTextNode(' '));
-    });
+    key.innerHTML = '<span class="miss">highlighted</span> = missed &nbsp; <span class="extra">crossed out</span> = not in the text';
+    const section = (label, sec, cls) => {
+      const wrap = document.createElement('div'); wrap.style.marginTop = '10px';
+      const h = document.createElement('div'); h.className = 'label'; h.textContent = label; wrap.appendChild(h);
+      const body = document.createElement('div'); body.className = cls + ' diff';
+      res.ops.filter(o => o.sec === sec).forEach(o => {
+        const sp = document.createElement('span'); sp.className = o.t; sp.textContent = o.w;
+        body.appendChild(sp); body.appendChild(document.createTextNode(' '));
+      });
+      wrap.appendChild(body); return wrap;
+    };
+    const refLine = document.createElement('div'); refLine.style.marginTop = '10px';
+    refLine.innerHTML = '<div class="label">Reference</div>';
+    const rl = document.createElement('div');
+    rl.className = res.refOk ? 'ref' : 'ref';
+    rl.textContent = (res.refOk ? '✓ ' : '✗ ') + quizItem.ref + (res.refOk ? '' : (res.heardRef ? '  (I heard “' + res.heardRef + '”)' : '  (I didn’t hear it)'));
+    if (!res.refOk) rl.classList.add('miss');
+    refLine.appendChild(rl);
     const det = document.createElement('details');
     det.innerHTML = '<summary class="muted">What I heard</summary>';
     const p = document.createElement('p'); p.textContent = heard || '(nothing)'; det.appendChild(p);
-    out.append(head, key, body, det);
+    out.append(head, key, section('Answer', 'a', 'a'), refLine, section('Verse', 'v', 'verse'), det);
     out.classList.remove('hidden');
     $('quizAnswer').classList.remove('hidden');
-    $('quizA').classList.add('hidden');   // the marked-up answer above replaces the plain one
-    $('quizGotIt').classList.toggle('suggest', pct >= 90);
-    $('quizNotYet').classList.toggle('suggest', pct < 90);
+    $('plainAnswer').classList.add('hidden');   // the marked-up version above replaces the plain one
+    $('quizGotIt').classList.toggle('suggest', res.pct >= 90 && res.refOk);
+    $('quizNotYet').classList.toggle('suggest', !(res.pct >= 90 && res.refOk));
+    return spoken;
   }
 
-  let rec = null, listening = false, committed = '', session = '', listenId = 0;
-  function stopListening(){ listening = false; if (rec) try { rec.stop(); } catch(e){} }
-  $('quizListen').onclick = () => {
-    if (listening){ stopListening(); return; }   // "Done" pressed
-    stop();
-    const out = $('quizHeard');
-    out.classList.remove('hidden'); out.innerHTML = '<span class="verdict">Listening…</span> Say the answer, then tap <strong>Done</strong>.';
-    $('quizListen').textContent = '✓ Done';
-    committed = ''; session = ''; listening = true;
-    const myId = ++listenId;
-    const startRec = () => {
-      rec = new SR();
-      rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-      rec.onresult = e => {
-        // Some Android phones repeat earlier words in each new result; keep the longest version.
-        const parts = [];
-        for (let i = 0; i < e.results.length; i++){
-          const cur = e.results[i][0].transcript.trim(), prev = parts[parts.length-1];
-          if (prev && cur.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length-1] = cur;
-          else if (cur) parts.push(cur);
-        }
-        session = parts.join(' ');
-        const live = document.createElement('p'); live.className = 'muted'; live.textContent = (committed + ' ' + session).trim();
-        out.innerHTML = '<span class="verdict">Listening…</span> Tap <strong>Done</strong> when you’ve finished.';
-        out.appendChild(live);
-      };
-      rec.onerror = e => {
-        if (e.error === 'no-speech' && listening) return;   // keep waiting through a pause
-        listening = false;
-        out.textContent = e.error === 'network'
-          ? 'Listening needs an internet connection on this phone. You can still reveal the answer and mark it yourself.'
-          : 'I couldn’t hear that (' + e.error + '). Try again, or reveal the answer.';
-      };
-      rec.onend = () => {
-        if (myId !== listenId) return;   // moved on to another question
-        committed = (committed + ' ' + session).trim(); session = '';
-        if (listening){ try { startRec(); return; } catch(e){} }   // phone stopped by itself: carry on
-        $('quizListen').textContent = '🎤 Answer out loud';
-        if (committed) showMarking(committed);
-      };
-      rec.start();
-    };
-    startRec();
-  };
+  // ----- the practice conversation -----
+  const fullAnswer = item => `${item.a} ${spokenRef(item.ref)}. ${item.verse}`;
+  function endFlow(){
+    flow++; stop();
+    if (listening){ listening = false; listenId++; try { rec.stop(); } catch(e){} }
+    setButtons('idle'); releaseWake();
+  }
+  $('pStop').onclick = () => { endFlow(); status('Stopped. Tap <strong>Start</strong> to go again.'); };
+  async function runPractice(){
+    const my = ++flow;
+    const alive = () => my === flow;
+    setButtons('busy'); keepAwake();
+    $('quizHeard').classList.add('hidden'); $('quizAnswer').classList.add('hidden');
+    const item = quizItem;
+    status('<span class="verdict">🔊 Asking…</span>');
+    await speak(`Question ${item.n}. ${item.q}`, $('quizCard'));
+    if (!alive()) return;
+    if (!SR){ setButtons('idle'); status('Answer out loud, then tap <strong>Show answer</strong>.'); return; }
+    const heard = await listen('Say the answer, then the reference and the verse.');
+    if (!alive()) return;
+    if (heard === null){ setButtons('idle'); return; }
+    if (!heard){ setButtons('idle'); status('I didn’t hear anything. Tap <strong>Start</strong> to try again.'); return; }
+    setButtons('busy');
+    const res = markAll(heard); lastPct = res.pct;
+    const spoken = showMarking(heard, res);
+    status('');
+    await speak(spoken);
+    if (!alive()) return;
+    const perfect = res.missed === 0 && res.refOk;
+    if (P.readBack && !perfect){
+      await speak('Here it is. ' + fullAnswer(item));
+      if (!alive()) return;
+    }
+    if (P.turns){
+      await speak(`Now you ask me question ${item.n}.`);
+      if (!alive()) return;
+      const asked = await listen('Ask me the question.');
+      if (!alive()) return;
+      if (asked){
+        const qops = align(tokens(item.q, 'q'), tokens(asked, 'x'));
+        const qok = qops.filter(o => o.t === 'ok').length, qall = qok + qops.filter(o => o.t === 'miss').length;
+        setButtons('busy');
+        if (qall && qok / qall < 0.7) await speak(`That wasn't quite question ${item.n}. It is: ${item.q}. And the answer is:`);
+        if (!alive()) return;
+        await speak(fullAnswer(item), $('quizCard'));
+        if (!alive()) return;
+      }
+    }
+    if (P.auto){
+      status('Going on to the next question…');
+      await pause(1500);
+      if (!alive()) return;
+      mark(perfect || res.pct >= 90);
+      if (!alive()) return;
+      runPractice();
+      return;
+    }
+    setButtons('idle');
+    status('Tap <strong>Got it</strong> or <strong>Not yet</strong> to go on, or <strong>Start</strong> to try this one again.');
+  }
+  $('pStart').onclick = () => runPractice();
+
+  // Keep the screen on while practising (where the phone allows it).
+  let wake = null;
+  async function keepAwake(){ try { if ('wakeLock' in navigator && !wake) wake = await navigator.wakeLock.request('screen'); } catch(e){} }
+  function releaseWake(){ try { wake && wake.release(); } catch(e){} wake = null; }
 
   // ---------- tabs ----------
   function showTab(name){
     document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab===name));
-    ['read','recap','quiz'].forEach(t => $('tab-'+t).classList.toggle('hidden', t!==name));
+    ['read','recap','practice'].forEach(t => $('tab-'+t).classList.toggle('hidden', t!==name));
     $('controls').classList.toggle('hidden', name !== 'read');
     if (name === 'recap') renderRecap();
-    if (name === 'quiz' && !quizItem) nextQuiz();
+    if (name === 'practice' && !quizItem){ pIndex = state.place; nextQuiz(true); }
+    if (name !== 'practice' && quizItem) endFlow();
     if (name !== 'read') stop();
   }
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
   render();
   swReg();
+
+  // Opened with ?practice (for example from a MacroDroid shortcut): go straight to Practice at my place.
+  // Phones only let a page talk after a tap, so show one big button to tap (MacroDroid can tap it too).
+  if (/[?&]practice/.test(location.search)){
+    P.order = 'order'; $('pOrder').value = 'order'; showPool();
+    showTab('practice'); pIndex = state.place; nextQuiz(true);
+    const go = document.createElement('button');
+    go.id = 'bigStart'; go.className = 'btn primary';
+    go.textContent = 'Start practice';
+    go.onclick = () => { go.remove(); runPractice(); };
+    document.body.appendChild(go);
+  }
 })();
 </script>
 </body>
