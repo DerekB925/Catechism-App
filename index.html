@@ -58,8 +58,15 @@ input[type=range]{flex:1;accent-color:var(--accent)}
 .badge{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--muted);white-space:nowrap}
 .badge.known{color:var(--good)}
 .hidden{display:none !important}
-.diff .miss{text-decoration:underline wavy var(--warn)}
-.diff .hit{color:var(--good)}
+.diff .miss{background:color-mix(in srgb, var(--warn) 22%, transparent);border-radius:4px;padding:0 2px;font-weight:600}
+.diff .extra{text-decoration:line-through;color:var(--muted)}
+.diff .ok{}
+.miss{background:color-mix(in srgb, var(--warn) 22%, transparent);border-radius:4px;padding:0 2px}
+.extra{text-decoration:line-through}
+.verdict{font-weight:700;font-size:17px;color:var(--ink)}
+.verdict.good{color:var(--good)} .verdict.mid{color:var(--warn)} .verdict.low{color:var(--accent)}
+.btn.suggest{outline:3px solid var(--accent);outline-offset:2px}
+details summary{cursor:pointer;margin-top:8px}
 </style>
 </head>
 <body>
@@ -366,6 +373,10 @@ input[type=range]{flex:1;accent-color:var(--accent)}
   }
   function nextQuiz(){
     stop();
+    if (listening){ listening = false; listenId++; try { rec.stop(); } catch(e){} }
+    $('quizListen').textContent = '🎤 Answer out loud';
+    ['quizGotIt','quizNotYet'].forEach(id => $(id).classList.remove('suggest'));
+    $('quizA').classList.remove('hidden');
     const p = pool();
     let pick = p[Math.floor(Math.random()*p.length)];
     if (p.length > 1) while (pick === last) pick = p[Math.floor(Math.random()*p.length)];
@@ -388,38 +399,127 @@ input[type=range]{flex:1;accent-color:var(--accent)}
   $('quizGotIt').onclick = () => mark(true);
   $('quizNotYet').onclick = () => mark(false);
 
-  // Listening (works only where the browser supports it; often needs internet)
+  // ---------- Listening and marking a spoken answer ----------
+  // Works only where the browser supports it; on most phones it needs internet.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) $('quizListen').classList.add('hidden');
-  const words = s => (s||'').toLowerCase().replace(/[^a-z0-9\s']/g,' ').split(/\s+/).filter(Boolean);
-  $('quizListen').onclick = () => {
-    stop();
-    const rec = new SR();
-    rec.lang = 'en-GB'; rec.interimResults = false; rec.maxAlternatives = 1;
+
+  // Spelling and wording differences that shouldn't count as mistakes.
+  const SAME = { saviour:'savior', honour:'honor', neighbour:'neighbor', neighbours:'neighbors',
+    behaviour:'behavior', favour:'favor', practise:'practice', judgement:'judgment', ok:'okay',
+    '1':'one','2':'two','3':'three','4':'four','5':'five','6':'six','7':'seven','8':'eight','9':'nine','10':'ten',
+    first:'first', '1st':'first','2nd':'second','3rd':'third','4th':'fourth','5th':'fifth',
+    '6th':'sixth','7th':'seventh','8th':'eighth','9th':'ninth','10th':'tenth' };
+  const norm = w => { w = w.toLowerCase().replace(/[’‘]/g,"'").replace(/[^a-z0-9']/g,'').replace(/'s$/,'s').replace(/'/g,''); return SAME[w] || w; };
+  const tokens = s => (s||'').split(/[\s–—-]+/).map(t => ({ show:t, key:norm(t) })).filter(t => t.key);
+  function close(a, b){
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
+    // allow one letter different for longer words (speech recognition slips)
+    let i = 0, j = 0, edits = 0;
+    while (i < a.length && j < b.length){
+      if (a[i] === b[j]){ i++; j++; continue; }
+      if (++edits > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return edits + (a.length - i) + (b.length - j) <= 1;
+  }
+  // Line up what was said against the answer, in order (longest common subsequence).
+  function align(target, said){
+    const n = target.length, m = said.length;
+    const L = Array.from({length:n+1}, () => new Uint16Array(m+1));
+    for (let i = n-1; i >= 0; i--) for (let j = m-1; j >= 0; j--)
+      L[i][j] = close(target[i].key, said[j].key) ? L[i+1][j+1] + 1 : Math.max(L[i+1][j], L[i][j+1]);
+    const ops = []; let i = 0, j = 0;
+    while (i < n || j < m){
+      if (i < n && j < m && close(target[i].key, said[j].key)){ ops.push({t:'ok', w:target[i].show}); i++; j++; }
+      else if (j < m && (i >= n || L[i][j+1] >= L[i+1][j])){ ops.push({t:'extra', w:said[j].show}); j++; }
+      else { ops.push({t:'miss', w:target[i].show}); i++; }
+    }
+    return ops;
+  }
+  function verdict(ok, total, missed){
+    const pct = total ? Math.round(100 * ok / total) : 0;
+    const words = n => n === 1 ? '1 word' : n + ' words';
+    if (missed === 0) return [pct, 'Word-perfect! 🎉'];
+    if (pct >= 90) return [pct, 'Nearly word-perfect: ' + words(missed) + ' missed.'];
+    if (pct >= 60) return [pct, 'Good effort: ' + words(missed) + ' missed.'];
+    return [pct, 'Keep practising: you had ' + ok + ' of ' + total + ' words.'];
+  }
+  function showMarking(heard){
     const out = $('quizHeard');
-    out.classList.remove('hidden'); out.textContent = 'Listening…';
-    rec.onresult = e => {
-      const said = new Set(words(e.results[0][0].transcript));
-      const target = words(quizItem.a);
-      let hits = 0;
-      const html = quizItem.a.split(/(\s+)/).map(tok => {
-        const w = words(tok)[0];
-        if (!w) return tok;
-        const ok = said.has(w); if (ok) hits++;
-        const span = document.createElement('span');
-        span.className = ok ? 'hit' : 'miss'; span.textContent = tok;
-        return span.outerHTML;
-      }).join('');
-      const pct = target.length ? Math.round(100*hits/target.length) : 0;
-      out.innerHTML = `<strong>${pct}% of the words matched.</strong> Underlined words were missed.<div class="a diff" style="margin-top:6px">${html}</div>`;
-      $('quizAnswer').classList.remove('hidden');
+    const ops = align(tokens(quizItem.a), tokens(heard));
+    const ok = ops.filter(o => o.t === 'ok').length, missed = ops.filter(o => o.t === 'miss').length;
+    const total = ok + missed;
+    const [pct, text] = verdict(ok, total, missed);
+    out.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'verdict ' + (pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low');
+    head.textContent = text + ' (' + pct + '%)';
+    const key = document.createElement('div');
+    key.className = 'muted'; key.style.margin = '6px 0';
+    key.innerHTML = '<span class="miss">highlighted</span> = missed &nbsp; <span class="extra">crossed out</span> = not in the answer';
+    const body = document.createElement('div');
+    body.className = 'a diff';
+    ops.forEach(o => {
+      const sp = document.createElement('span');
+      sp.className = o.t; sp.textContent = o.w;
+      body.appendChild(sp); body.appendChild(document.createTextNode(' '));
+    });
+    const det = document.createElement('details');
+    det.innerHTML = '<summary class="muted">What I heard</summary>';
+    const p = document.createElement('p'); p.textContent = heard || '(nothing)'; det.appendChild(p);
+    out.append(head, key, body, det);
+    out.classList.remove('hidden');
+    $('quizAnswer').classList.remove('hidden');
+    $('quizA').classList.add('hidden');   // the marked-up answer above replaces the plain one
+    $('quizGotIt').classList.toggle('suggest', pct >= 90);
+    $('quizNotYet').classList.toggle('suggest', pct < 90);
+  }
+
+  let rec = null, listening = false, committed = '', session = '', listenId = 0;
+  function stopListening(){ listening = false; if (rec) try { rec.stop(); } catch(e){} }
+  $('quizListen').onclick = () => {
+    if (listening){ stopListening(); return; }   // "Done" pressed
+    stop();
+    const out = $('quizHeard');
+    out.classList.remove('hidden'); out.innerHTML = '<span class="verdict">Listening…</span> Say the answer, then tap <strong>Done</strong>.';
+    $('quizListen').textContent = '✓ Done';
+    committed = ''; session = ''; listening = true;
+    const myId = ++listenId;
+    const startRec = () => {
+      rec = new SR();
+      rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.onresult = e => {
+        // Some Android phones repeat earlier words in each new result; keep the longest version.
+        const parts = [];
+        for (let i = 0; i < e.results.length; i++){
+          const cur = e.results[i][0].transcript.trim(), prev = parts[parts.length-1];
+          if (prev && cur.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length-1] = cur;
+          else if (cur) parts.push(cur);
+        }
+        session = parts.join(' ');
+        const live = document.createElement('p'); live.className = 'muted'; live.textContent = (committed + ' ' + session).trim();
+        out.innerHTML = '<span class="verdict">Listening…</span> Tap <strong>Done</strong> when you’ve finished.';
+        out.appendChild(live);
+      };
+      rec.onerror = e => {
+        if (e.error === 'no-speech' && listening) return;   // keep waiting through a pause
+        listening = false;
+        out.textContent = e.error === 'network'
+          ? 'Listening needs an internet connection on this phone. You can still reveal the answer and mark it yourself.'
+          : 'I couldn’t hear that (' + e.error + '). Try again, or reveal the answer.';
+      };
+      rec.onend = () => {
+        if (myId !== listenId) return;   // moved on to another question
+        committed = (committed + ' ' + session).trim(); session = '';
+        if (listening){ try { startRec(); return; } catch(e){} }   // phone stopped by itself: carry on
+        $('quizListen').textContent = '🎤 Answer out loud';
+        if (committed) showMarking(committed);
+      };
+      rec.start();
     };
-    rec.onerror = e => {
-      out.textContent = e.error === 'network'
-        ? 'Listening needs an internet connection on this phone. You can still reveal the answer and mark it yourself.'
-        : 'I couldn’t hear that (' + e.error + '). Try again, or reveal the answer.';
-    };
-    rec.start();
+    startRec();
   };
 
   // ---------- tabs ----------
