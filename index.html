@@ -36,6 +36,9 @@ main{max-width:720px;margin:0 auto;padding:12px 16px 190px}
 .ref{font-weight:650;color:var(--accent)}
 .verse{font-style:italic}
 .speaking{outline:3px solid var(--accent);outline-offset:2px}
+span.speaking{outline:none;background:color-mix(in srgb, var(--accent) 18%, transparent);border-radius:4px}
+.half{flex:1 1 0;min-width:0}
+.piece.current{background:var(--soft);border-radius:4px}
 button{cursor:pointer}
 .btn{border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:10px;
   padding:10px 14px;font:inherit;font-size:15px;min-height:44px}
@@ -194,19 +197,36 @@ details summary{cursor:pointer;margin-top:8px}
 <div class="controls" id="controls">
   <div class="inner">
     <div class="row">
-      <button class="btn primary" id="playAll">▶ Read all</button>
+      <button class="btn primary grow big" id="playAll">▶ Play</button>
       <button class="btn" id="stopBtn">■ Stop</button>
-      <label class="muted" for="repeatSel">Repeat</label>
-      <select id="repeatSel" class="grow">
-        <option value="off">Off</option>
+      <button class="btn" id="gearBtn" aria-label="Speed and voice" aria-expanded="false">⚙</button>
+    </div>
+    <div class="row">
+      <select id="whatSel" class="half" aria-label="What to play">
         <option value="q">Question</option>
         <option value="a">Answer</option>
         <option value="v">Verse and reference</option>
+        <option value="qa">Question and answer</option>
         <option value="av">Answer, verse and reference</option>
         <option value="all">All three</option>
       </select>
+      <select id="howSel" class="half" aria-label="How to play">
+        <option value="once">Once</option>
+        <option value="repeat">On repeat</option>
+        <option value="pieces">In pieces</option>
+        <option value="timed">Timed pieces</option>
+      </select>
     </div>
-    <div class="row">
+    <div class="row hidden" id="pieceRow">
+      <button class="btn" id="piecePrev" aria-label="Previous piece">◀</button>
+      <span class="grow" id="pieceLabel" style="text-align:center"></span>
+      <button class="btn" id="pieceNext" aria-label="Next piece">▶</button>
+      <select id="pieceTime" class="hidden" aria-label="Time on each piece">
+        <option value="30">30 s each</option><option value="60">1 min each</option><option value="120">2 min each</option>
+        <option value="180">3 min each</option><option value="300">5 min each</option>
+      </select>
+    </div>
+    <div class="row hidden" id="gearRow">
       <label class="muted" for="rate">Speed</label>
       <input type="range" id="rate" min="0.5" max="1.6" step="0.1" value="1">
       <span id="rateVal" class="muted" style="min-width:3em">1.0×</span>
@@ -250,7 +270,7 @@ details summary{cursor:pointer;margin-top:8px}
 
   // ---------- saved state (on this device only) ----------
   const KEY = 'ncc-state-v1';
-  const defaults = { place: 0, known: {}, rate: 1, voice: '', repeat: 'off', pool: 'upto' };
+  const defaults = { place: 0, known: {}, rate: 1, voice: '', repeat: 'off', pool: 'upto', what: '', how: 'once', pieceTime: 60 };
   let state = defaults;
   try { state = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} };
@@ -301,13 +321,50 @@ details summary{cursor:pointer;margin-top:8px}
   }
   const pause = ms => new Promise(r => setTimeout(r, ms));
 
+  // Old single "Repeat" setting becomes the two menus.
+  if (!state.what){ state.what = state.repeat !== 'off' ? state.repeat : 'all'; state.how = state.repeat !== 'off' ? 'repeat' : 'once'; }
+  const SETS = { q:['q'], a:['a'], v:['v'], qa:['q','a'], av:['a','v'], all:['q','a','v'] };
+
   function partsFor(item, which){
     const P = {
       q: [`Question ${item.n}. ${item.q}`, $('cardQ')],
       a: [item.a, $('cardA')],
       v: [`${spokenRef(item.ref)}. ${item.verse}`, $('cardV')]
     };
-    return which === 'all' ? [P.q, P.a, P.v] : which === 'av' ? [P.a, P.v] : [P[which]];
+    return SETS[which].map(k => P[k]);
+  }
+
+  // Split text into whole sentences only (never mid-sentence). Very short
+  // sentences (under 4 words, like "Amen.") are joined to the one before.
+  function sentences(text){
+    const raw = text.split(/(?<=[.!?]["”’')\]]*)\s+(?=["“‘(\[]?[A-Z])/);
+    const out = [];
+    raw.forEach(t => {
+      if (out.length && t.split(/\s+/).length < 4) out[out.length-1] += ' ' + t; else out.push(t);
+    });
+    if (out.length > 1 && out[0].split(/\s+/).length < 4){ out[1] = out[0] + ' ' + out[1]; out.shift(); }
+    return out;
+  }
+  // The question is read once at the start (never a piece); the reference is read with the first verse piece.
+  function piecesFor(item, which){
+    const parts = SETS[which];
+    const pieces = [];
+    if (parts.includes('a')) sentences(item.a).forEach((t, i) => pieces.push({ text:t, el:() => $('aText').children[i] }));
+    if (parts.includes('v')) sentences(item.verse).forEach((t, i) => pieces.push({
+      text: (i === 0 ? spokenRef(item.ref) + '. ' : '') + t, el:() => $('vText').children[i] }));
+    const header = parts.includes('q') && pieces.length ? `Question ${item.n}. ${item.q}` : null;
+    if (!pieces.length) pieces.push({ text:`Question ${item.n}. ${item.q}`, el:() => $('cardQ') });
+    return { header, pieces };
+  }
+
+  let pieceIndex = 0, pieceJumps = 0, piecesPlaying = false;
+  function showPiece(){
+    const { pieces } = piecesFor(DATA[viewing], state.what);
+    if (pieceIndex >= pieces.length) pieceIndex = 0;
+    $('pieceLabel').textContent = `Piece ${pieceIndex + 1} of ${pieces.length}`;
+    document.querySelectorAll('.piece.current').forEach(e => e.classList.remove('current'));
+    const el = pieces[pieceIndex].el();
+    if (el && el.classList.contains('piece')) el.classList.add('current');
   }
 
   async function play(which, loop){
@@ -324,22 +381,76 @@ details summary{cursor:pointer;margin-top:8px}
       await pause(1200);
     } while (token === playToken);
   }
+
+  // In pieces: question once, then one piece on a loop until ◀ ▶ moves on.
+  // Timed pieces: read everything through first, then each piece for the set time,
+  // then back to piece 1 and round again, until Stop.
+  async function playPieces(timed){
+    stop();
+    const token = ++playToken;
+    const item = DATA[viewing];
+    const { header, pieces } = piecesFor(item, state.what);
+    const live = () => token === playToken;
+    piecesPlaying = true;
+    if (timed){
+      if (header){ await speak(header, $('cardQ')); await pause(500); }
+      for (const pc of pieces){ if (!live()) return; await speak(pc.text, pc.el()); }
+      if (!live()) return;
+      await pause(1200);
+      pieceIndex = 0;
+    } else if (header){ await speak(header, $('cardQ')); await pause(800); }
+    let started = Date.now();
+    while (live()){
+      showPiece();
+      const jumps = pieceJumps;
+      const pc = pieces[pieceIndex];
+      await speak(pc.text, pc.el());
+      if (!live()) return;
+      await pause(1000);
+      if (jumps !== pieceJumps){ started = Date.now(); continue; }   // moved with ◀ ▶
+      if (timed && Date.now() - started >= state.pieceTime * 1000){
+        pieceIndex = (pieceIndex + 1) % pieces.length; started = Date.now();
+      }
+    }
+  }
   function stop(){
-    playToken++;
+    playToken++; piecesPlaying = false;
     if (synth) synth.cancel();
     document.querySelectorAll('.speaking').forEach(e=>e.classList.remove('speaking'));
   }
+  function movePiece(d){
+    const n = piecesFor(DATA[viewing], state.what).pieces.length;
+    pieceIndex = (pieceIndex + d + n) % n; pieceJumps++;
+    showPiece();
+    if (piecesPlaying && synth) synth.cancel();   // cut the current piece; the loop picks up the new one
+  }
+  $('piecePrev').onclick = () => movePiece(-1);
+  $('pieceNext').onclick = () => movePiece(1);
 
-  // Part buttons read once. The main button reads all three once, or loops
-  // whatever the Repeat menu is set to until Stop is pressed.
-  const playLabel = () => $('playAll').textContent = state.repeat === 'off' ? '▶ Read all' : '🔁 Play on repeat';
-  $('playAll').onclick = () => state.repeat === 'off' ? play('all', false) : play(state.repeat, true);
+  // Card buttons read that part once. The big button follows the two menus.
+  const playLabel = () => {
+    $('playAll').textContent = { once:'▶ Play', repeat:'🔁 Play on repeat', pieces:'🔁 Play in pieces', timed:'⏱ Play timed pieces' }[state.how];
+    const usesPieces = state.how === 'pieces' || state.how === 'timed';
+    $('pieceRow').classList.toggle('hidden', !usesPieces);
+    $('pieceTime').classList.toggle('hidden', state.how !== 'timed');
+    if (usesPieces) showPiece(); else document.querySelectorAll('.piece.current').forEach(e => e.classList.remove('current'));
+  };
+  $('playAll').onclick = () => {
+    if (state.how === 'once') play(state.what, false);
+    else if (state.how === 'repeat') play(state.what, true);
+    else { if (state.how === 'timed') pieceIndex = 0; playPieces(state.how === 'timed'); }
+  };
   document.querySelectorAll('[data-say]').forEach(b => b.onclick = () => play(b.dataset.say, false));
   $('stopBtn').onclick = stop;
+  $('gearBtn').onclick = () => {
+    const open = $('gearRow').classList.toggle('hidden') === false;
+    $('gearBtn').setAttribute('aria-expanded', open);
+  };
 
-  $('repeatSel').value = state.repeat;
-  $('repeatSel').onchange = e => { state.repeat = e.target.value; save(); playLabel(); };
-  playLabel();
+  $('whatSel').value = state.what; $('howSel').value = state.how; $('pieceTime').value = String(state.pieceTime);
+  $('whatSel').onchange = e => { stop(); state.what = e.target.value; pieceIndex = 0; save(); playLabel(); };
+  $('howSel').onchange = e => { stop(); state.how = e.target.value; pieceIndex = 0; save(); playLabel(); };
+  $('pieceTime').onchange = e => { state.pieceTime = Number(e.target.value); save(); };
   $('rate').value = state.rate;
   const showRate = () => $('rateVal').textContent = Number(state.rate).toFixed(1) + '×';
   showRate();
@@ -352,9 +463,12 @@ details summary{cursor:pointer;margin-top:8px}
     if (!item) return;
     $('qNum').textContent = `Question ${item.n}`;
     $('qText').textContent = item.q;
-    $('aText').textContent = item.a;
+    const fill = (el, text) => { el.innerHTML = ''; sentences(text).forEach(t => {
+      const sp = document.createElement('span'); sp.className = 'piece'; sp.textContent = t + ' '; el.appendChild(sp); }); };
+    fill($('aText'), item.a);
     $('refText').textContent = item.ref;
-    $('vText').textContent = item.verse;
+    fill($('vText'), item.verse);
+    pieceIndex = 0; playLabel();
     $('checkNote').textContent = item.check ? 'Check against your book: ' + item.check : '';
     $('checkNote').classList.toggle('hidden', !item.check);
     $('prevBtn').disabled = viewing === 0;
@@ -733,6 +847,8 @@ details summary{cursor:pointer;margin-top:8px}
   }
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
+  const pad = () => { $('app').style.paddingBottom = ($('controls').offsetHeight + 24) + 'px'; };
+  if (window.ResizeObserver) new ResizeObserver(pad).observe($('controls')); pad();
   render();
   swReg();
 
